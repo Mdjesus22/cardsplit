@@ -596,6 +596,7 @@ function filteredTx() {
   return S.transactions.filter(t => {
     if (f.scope === 'month' && t.month !== UI.month) return false;
     if (f.scope === 'year' && (t.month > UI.month || t.month < addMonths(UI.month, -11))) return false;
+    if (f.inst && t.installment_id !== f.inst) return false;   // "See months" of one plan
     if (f.card && t.card_id !== +f.card) return false;
     const cs = IX.chargesByTx.get(t.id) || [];
     const ppl = f.people || [];
@@ -623,6 +624,8 @@ function viewTx() {
       <button class="${f.scope === 'month' ? 'on' : ''}" data-action="txScope" data-v="month">${monthLabel(UI.month)}</button>
       <button class="${f.scope === 'year' ? 'on' : ''}" data-action="txScope" data-v="year">Last 12 months</button>
       <button class="${f.scope === 'all' ? 'on' : ''}" data-action="txScope" data-v="all">All months</button></div>
+    ${f.inst ? (p => `<div class="card row" style="margin-top:10px"><div class="grow"><div class="small muted">Months of</div><div class="b ell">${esc(p?.item || 'installment')}${p ? ` · ${esc(cardCode(p.card_id))}` : ''}</div>
+      ${p ? `<div class="small muted">${(IX.sharesByInst.get(p.id) || []).filter(x => Number(x.monthly_share) > 0).map(x => esc(personName(x.person_id))).join(', ')}</div>` : ''}</div><button class="btn sm" data-action="clearInst">Show all</button></div>`)(IX.inst.get(f.inst)) : ''}
     <input id="fq" class="in" style="margin-top:10px" placeholder="Search description, note or category" value="${esc(f.q)}" data-filter="q">
     <div class="filters">
       <select class="in" data-filter="card">${opt('', 'All cards', f.card)}${S.cards.map(c => opt(c.id, c.code, f.card)).join('')}</select>
@@ -2200,7 +2203,7 @@ const A = {
   txScope: el => { UI.f.scope = el.dataset.v; render(); },
   cfScope: el => { UI.cf.scope = el.dataset.v; render(); },
   billMonth: el => { UI.month = el.dataset.m; render(); },
-  billPerson: el => { UI.f = { ...UI.f, people: [+el.dataset.id], card: UI.cf.card, scope: UI.cf.scope === 'month' ? 'month' : 'year', status: '', q: '' }; UI.view = 'tx'; render(); scrollTo(0, 0); },
+  billPerson: el => { UI.f = { ...UI.f, inst: null, people: [+el.dataset.id], card: UI.cf.card, scope: UI.cf.scope === 'month' ? 'month' : 'year', status: '', q: '' }; UI.view = 'tx'; render(); scrollTo(0, 0); },
   instFilter: el => { UI.instFilter = el.dataset.v; render(); },
   pickPeople: () => openPeoplePicker(),
   openConvert: el => openConvert(+el.dataset.id),
@@ -2219,7 +2222,8 @@ const A = {
     try { await ins('collections', rows); redrawTop(); render(); toast('Credit applied'); } catch (e) { toast('Could not apply: ' + e.message); } },
   ppClear: () => { UI.f.people = []; closeSheet(); render(); },
   filterCard: el => { SHEETS.length = 0; drawSheets(); UI.view = 'tx'; UI.f = { scope: 'month', card: el.dataset.card, people: [], status: '', q: '' }; render(); },
-  planTx: el => { const p = IX.inst.get(+el.dataset.id); UI.view = 'tx'; UI.f = { scope: 'all', card: '', people: [], status: '', q: p.item }; render(); },
+  planTx: el => { UI.view = 'tx'; UI.f = { scope: 'all', card: '', people: [], status: '', q: '', inst: +el.dataset.id }; render(); scrollTo(0, 0); },
+  clearInst: () => { UI.f.inst = null; render(); },
   addCharge: () => { const d = SHEETS[SHEETS.length - 1].draft; const used = new Set(d.charges.map(c => c.person_id));
     const p = S.people.find(p => p.active && !used.has(p.id)); if (!p) return toast('Everyone is already listed');
     const left = r2(num(d.amount) - sum(d.charges, c => num(c.amount))); d.charges.push({ id: null, person_id: p.id, amount: left > 0 ? String(left) : '', promise_date: '', note: '' }); redrawTop(); },
