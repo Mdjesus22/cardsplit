@@ -1485,7 +1485,7 @@ function outlookEvents(today, rounds) {
 // month's bills (e.g. Oct 19). Money that comes in up to that date pays that round; later money goes to the next round.
 function dueRounds(today) {
   const out = [];
-  for (let k = 0; out.length < 3 && k < 8; k++) {
+  for (let k = 0; out.length < 2 && k < 8; k++) {   // the next dues + one after (further ahead is too far to plan)
     const D = addMonths(monthOf(today), k), s = addMonths(D, -1);
     const ds = S.cards.filter(c => c.kind !== 'bill' && (c.active || billEstimate(c.id, s).amt > 0.004)).map(c => dueDate(c.id, s)).filter(d => d && monthOf(d) === D).sort();
     if (!ds.length) continue; const end = ds[ds.length - 1];
@@ -1495,6 +1495,24 @@ function dueRounds(today) {
   if (!out.length) out.push({ m: monthOf(today), s: addMonths(monthOf(today), -1), end: addDays(today, 30) });
   out.forEach((r, i) => { r.from = i ? addDays(out[i - 1].end, 1) : today; });
   return out;
+}
+// The latest round whose last due date has passed (e.g. Nov dues on Nov 27). Shown to catch bills not fully paid.
+function pastRound(today) {
+  for (let k = 0; k >= -3; k--) {
+    const D = addMonths(monthOf(today), k), s = addMonths(D, -1);
+    const ds = S.cards.filter(c => c.kind !== 'bill' && (c.active || billEstimate(c.id, s).amt > 0.004)).map(c => dueDate(c.id, s)).filter(d => d && monthOf(d) === D).sort();
+    if (ds.length && ds[ds.length - 1] < today) return { m: D, s, end: ds[ds.length - 1] };
+  }
+  return null;
+}
+function pastUnpaid(p) {   // card bills of that statement + outside bills due that month, not fully paid
+  const out = [], add = (c, m, due, label, sub) => { const bill = billEstimate(c.id, m); if (bill.amt <= 0.004) return;
+    const bp = billPaid(c.id, m, bill.amt); if (!bp.full) out.push({ c, m, due, label, sub: sub + (bill.est ? ' · app total' : ''), bp, amt: bill.amt }); };
+  for (const c of S.cards) {
+    if (c.kind !== 'bill') { add(c, p.s, dueDate(c.id, p.s), cardLabel(c.id), `${monthLabel(p.s)} statement`); continue; }
+    for (let m = addMonths(p.s, -2); m <= p.s; m = addMonths(m, 1)) { const due = dueDate(c.id, m); if (due && monthOf(due) === p.m) add(c, m, due, c.bank || c.code, `Outside bill (cash) · ${monthLabel(addMonths(m, 1))}`); }
+  }
+  return out.sort((a, b) => (a.due || '').localeCompare(b.due || ''));
 }
 function coverPill(x) {
   const before = r2(x.bal - x.amt), need = -x.amt;
@@ -1514,7 +1532,21 @@ function viewOutlook() {
       inSum: sum(r.rows.filter(x => x.amt > 0), x => x.amt), outSum: -sum(r.rows.filter(x => x.amt < 0), x => x.amt), next: rounds[i + 1]?.m || addMonths(r.m, 1) });
     carry = bal; from = addDays(r.end, 1);
   }
-  const ci = Math.min(UI.oCycle, rounds.length - 1), r = rounds[ci], prev = rounds[ci - 1];
+  const past = pastRound(today);
+  const tabs = `<div class="seg" style="margin-top:10px">${past ? `<button class="${UI.oCycle === -1 ? 'on' : ''}" data-action="oCycle" data-v="-1">${M(past.m)} dues</button>` : ''}${rounds.map((x, i) => `<button class="${i === UI.oCycle || (UI.oCycle >= rounds.length && i === rounds.length - 1) ? 'on' : ''}" data-action="oCycle" data-v="${i}">${M(x.m)} dues</button>`).join('')}</div>`;
+  if (UI.oCycle === -1 && past) {
+    const L = pastUnpaid(past);
+    return `${moneyTabs()}${tabs}
+    <div class="small muted" style="margin:6px 2px 0">${M(past.m)} dues (${monthLabel(past.s)} statement). The last due date was <b>${dateLabel(past.end)}</b>. Only bills not fully paid show here.</div>
+    <div class="sec">Not fully paid · ${peso(sum(L, x => x.bp.left))}</div>
+    <div class="card list">${L.map(x => { const d = x.due ? daysBetween(x.due, today) : null;
+      return `<div class="item" data-action="outStmt" data-card="${x.c.id}" data-m="${x.m}"><div class="grow"><div class="b ell">${esc(x.label)}</div>
+        <div class="small muted">${x.due ? 'Due ' + dateLabel(x.due) : 'No due date'} · ${esc(x.sub)}${x.bp.paid > 0.004 ? ` · ${peso(x.bp.paid)} of ${peso(x.amt)} paid` : ''}</div>
+        ${d != null && d > 0 ? `<div style="margin-top:4px"><span class="pill red">Overdue ${d}d</span></div>` : ''}</div>
+        <div class="right b over">${peso(x.bp.left)}</div></div>`; }).join('') || `<div class="empty">All ${M(past.m)} bills are paid ✓</div>`}</div>
+    <p class="small muted">These aren't counted in ${M(rounds[0].m)} dues. If one is really paid, tap it and add the payment under Payments to the bank, or tick paid.</p>`;
+  }
+  const ci = Math.max(0, Math.min(UI.oCycle, rounds.length - 1)), r = rounds[ci], prev = rounds[ci - 1];
   const rowMin = r.rows.length ? Math.min(...r.rows.map(x => x.bal)) : r.start;   // short = this round's money doesn't cover its dues (+ any carried loan)
   const payback = r.start < -0.004 ? r.rows.find(x => x.bal >= -0.004) : null;
   const loanNote = payback ? ` You pay back the ${peso(-r.start)} borrowed for ${M(prev.m)} dues on <b>${dateLabel(payback.date)}</b>, after ${esc(payback.label)}.` : '';
@@ -1531,7 +1563,7 @@ function viewOutlook() {
     <div class="card" style="margin-top:10px"><label class="f" style="margin:0"><span>Money you have now (bank + cash + GCash, not the safety box)</span>
       <input class="in" type="number" inputmode="decimal" step="0.01" data-cash value="${UI.cash ?? ''}" placeholder="e.g. 12000"></label>
       <div class="small muted" style="margin-top:4px">${UI.cash == null ? 'Type it in to start (counted as ₱0 for now). ' : UI.cashOn ? `Updated ${dateLabel(UI.cashOn)}. ` : ''}Saved on this device only.</div></div>
-    <div class="seg" style="margin-top:10px">${rounds.map((x, i) => `<button class="${i === ci ? 'on' : ''}" data-action="oCycle" data-v="${i}">${M(x.m)} dues</button>`).join('')}</div>
+    ${tabs}
     <div class="small muted" style="margin:6px 2px 0">Money in from <b>${dateLabel(r.from)}</b> to <b>${dateLabel(r.end)}</b>, the last card due date. Money after that goes to ${M(r.next)} dues.</div>
     <div style="margin-top:10px">${verdict}</div>
     <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
